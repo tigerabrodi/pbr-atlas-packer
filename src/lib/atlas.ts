@@ -1,6 +1,7 @@
 import JSZip from 'jszip'
 import type { MaterialRecord } from './materials'
 import { encodeKtx2TextureArray } from './ktx'
+import { resampleNormalMapPixels } from './normalMap'
 import {
   MAP_TYPES,
   buildTextureArrayMetadata,
@@ -100,6 +101,24 @@ function createResizedLayerCanvas(
   return canvas
 }
 
+function createImageData(
+  width: number,
+  height: number,
+  data: Uint8ClampedArray
+): ImageData {
+  return new ImageData(Uint8ClampedArray.from(data), width, height)
+}
+
+function readImagePixels(image: HTMLImageElement): ImageData {
+  const width = image.naturalWidth || image.width
+  const height = image.naturalHeight || image.height
+  const canvas = createCanvas(width, height)
+  const context = getCanvasContext(canvas)
+  context.clearRect(0, 0, width, height)
+  context.drawImage(image, 0, 0, width, height)
+  return context.getImageData(0, 0, width, height)
+}
+
 function generateMipLevels(sourceCanvas: HTMLCanvasElement): Array<ImageData> {
   const mipSizes = getMipLevelSizes(sourceCanvas.width, sourceCanvas.height)
   const sourceContext = getCanvasContext(sourceCanvas)
@@ -121,11 +140,51 @@ function generateMipLevels(sourceCanvas: HTMLCanvasElement): Array<ImageData> {
   return mipLevels
 }
 
+function generateNormalMipLevels(baseLevel: ImageData): Array<ImageData> {
+  const mipSizes = getMipLevelSizes(baseLevel.width, baseLevel.height)
+  const mipLevels = [baseLevel]
+
+  let currentLevel = baseLevel
+  for (const size of mipSizes.slice(1)) {
+    const nextLevelPixels = resampleNormalMapPixels({
+      source: currentLevel.data,
+      sourceHeight: currentLevel.height,
+      sourceWidth: currentLevel.width,
+      targetHeight: size.height,
+      targetWidth: size.width,
+    })
+
+    currentLevel = createImageData(size.width, size.height, nextLevelPixels)
+    mipLevels.push(currentLevel)
+  }
+
+  return mipLevels
+}
+
 function createLayerMipChain(
   image: HTMLImageElement,
+  mapType: MapType,
   cellSize: number,
   includeMipmaps: boolean
 ): Array<ImageData> {
+  if (mapType === 'normal') {
+    const sourceImage = readImagePixels(image)
+    const baseLevelPixels = resampleNormalMapPixels({
+      source: sourceImage.data,
+      sourceHeight: sourceImage.height,
+      sourceWidth: sourceImage.width,
+      targetHeight: cellSize,
+      targetWidth: cellSize,
+    })
+    const baseLevel = createImageData(cellSize, cellSize, baseLevelPixels)
+
+    if (!includeMipmaps) {
+      return [baseLevel]
+    }
+
+    return generateNormalMipLevels(baseLevel)
+  }
+
   const layerCanvas = createResizedLayerCanvas(image, cellSize)
   if (!includeMipmaps) {
     const context = getCanvasContext(layerCanvas)
@@ -207,6 +266,7 @@ async function createTextureArrayPayload(
   const layerMipChains = materials.map((material) =>
     createLayerMipChain(
       material.maps[mapType].image,
+      mapType,
       settings.cellSize,
       settings.generateMipmaps
     )
