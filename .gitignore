@@ -12,6 +12,11 @@ dist
 dist-ssr
 *.local
 
+# Local dev: symlinked material PNGs and their manifest.
+# See README for how to recreate these.
+public/materials
+public/manifest.json
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json
